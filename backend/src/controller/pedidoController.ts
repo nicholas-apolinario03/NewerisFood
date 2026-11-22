@@ -11,7 +11,7 @@ export async function criarPedido(req: Request, res: Response) {
         }
 
         const resultado = await prisma.$transaction(async (tx) => {
-            
+
             // 1. Upsert do Cliente
             const clienteSalvo = await tx.cliente.upsert({
                 where: {
@@ -57,7 +57,7 @@ export async function criarPedido(req: Request, res: Response) {
 
             // 3. Baixa de Estoque Dupla (ProdutoInsumo + SaborInsumo)
             for (const item of pedido) {
-                
+
                 // A. Baixa nos Insumos Base do Produto (ex: caixa de pizza, massa)
                 const receitasBase = await tx.produtoInsumo.findMany({
                     where: { produtoId: item.produtoId },
@@ -173,6 +173,13 @@ export async function atualizarStatusPedido(req: Request, res: Response) {
             where: { id: Number(id) },
             data: { status },
             include: { cliente: true, itens: true }
+        });
+        await notificarStatusPedidoWhatsApp({
+            empresaId: Number(empresaId),
+            pedidoId: pedidoAtualizado.id,
+            novoStatus: pedidoAtualizado.status,
+            telefoneCliente: pedidoAtualizado.cliente.telefone,
+            nomeCliente: pedidoAtualizado.cliente.nome,
         });
 
         return res.status(200).json(pedidoAtualizado);

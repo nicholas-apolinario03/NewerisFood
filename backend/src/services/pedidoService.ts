@@ -1,4 +1,7 @@
+import axios from "axios";
 import { prisma } from "../lib/prisma";
+
+const GRAPH_VERSION = "v20.0";
 
 export interface ItemPedidoEntrada {
     produtoId: string;
@@ -23,6 +26,14 @@ export interface CriarPedidoInput {
     itens: ItemPedidoEntrada[];
     observacoes?: string;
     valorTotal: number;
+}
+
+function normalizarTelefoneWhatsApp(telefone: string): string {
+    const digitos = telefone.replace(/\D/g, "");
+    if (digitos.length === 10 || digitos.length === 11) {
+        return `55${digitos}`;
+    }
+    return digitos;
 }
 
 export async function criarPedidoNoBanco({
@@ -118,4 +129,57 @@ export async function criarPedidoNoBanco({
 
         return novoPedido;
     });
+}
+
+export async function notificarStatusPedidoWhatsApp(params: {
+    empresaId: number;
+    pedidoId: number;
+    novoStatus: string;
+    telefoneCliente: string;
+    nomeCliente?: string;
+}) {
+    const { empresaId, pedidoId, novoStatus, telefoneCliente, nomeCliente } = params;
+
+    const mensagensPorStatus: Record<string, string> = {
+        preparando: `👨‍🍳 *Pedido #${pedidoId} em preparo!*\n${
+            nomeCliente ? `${nomeCliente}, seu` : "Seu"
+        } pedido já está na cozinha sendo preparado.`,
+        "saiu para entrega": `🛵 *Pedido #${pedidoId} saiu para entrega!*\nNosso entregador já está a caminho do seu endereço.`,
+        concluido: `✅ *Pedido #${pedidoId} concluído!*\nObrigado pela preferência e bom apetite! 🍕`,
+    };
+
+    const texto = mensagensPorStatus[novoStatus];
+    if (!texto) return;
+
+    try {
+        const configWhatsapp = await prisma.businessWhatsapp.findUnique({
+            where: { empresaId },
+        });
+
+        if (!configWhatsapp?.phoneNumberId || !configWhatsapp?.accessToken) {
+            return;
+        }
+
+        const destino = normalizarTelefoneWhatsApp(telefoneCliente);
+        if (!destino) return;
+
+        await axios.post(
+            `https://graph.facebook.com/${GRAPH_VERSION}/${configWhatsapp.phoneNumberId}/messages`,
+            {
+                messaging_product: "whatsapp",
+                recipient_type: "individual",
+                to: destino,
+                type: "text",
+                text: { body: texto },
+            },
+            {
+                headers: {
+                    Authorization: `Bearer ${configWhatsapp.accessToken}`,
+                    "Content-Type": "application/json",
+                },
+            }
+        );
+    } catch (error) {
+        console.error(`[WhatsApp Status] Falha ao notificar pedido #${pedidoId}:`, error);
+    }
 }

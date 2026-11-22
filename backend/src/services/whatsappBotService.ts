@@ -2,13 +2,6 @@ import axios from "axios";
 import { prisma } from "../lib/prisma";
 import { criarPedidoNoBanco, type ItemPedidoEntrada } from "./pedidoService";
 
-interface SaborSelecionado {
-    saborId: string;
-    nome: string;
-    preco: number;
-    fracao: number;
-}
-
 interface ItemEmMontagem {
     produtoId: string;
     produtoNome: string;
@@ -19,6 +12,7 @@ interface ItemEmMontagem {
 }
 
 interface EstadoSessao {
+    paginaAtual?: number;
     categoriaSelecionada?: string;
     itemEmMontagem?: ItemEmMontagem;
     carrinho: ItemPedidoEntrada[];
@@ -27,6 +21,7 @@ interface EstadoSessao {
 }
 
 const GRAPH_VERSION = "v20.0";
+const ITENS_POR_PAGINA = 8;
 
 async function enviarTexto(phoneNumberId: string, accessToken: string, para: string, body: string) {
     await axios.post(
@@ -84,15 +79,60 @@ async function enviarBotoes(
     );
 }
 
-async function enviarLista(
-    phoneNumberId: string,
-    accessToken: string,
-    para: string,
-    headerText: string,
-    bodyText: string,
-    buttonText: string,
-    rows: Array<{ id: string; title: string; description?: string }>
-) {
+async function enviarListaPaginada(params: {
+    phoneNumberId: string;
+    accessToken: string;
+    para: string;
+    headerText: string;
+    bodyText: string;
+    buttonText: string;
+    prefixoId: string;
+    pagina: number;
+    rows: Array<{ id: string; title: string; description?: string }>;
+}) {
+    const {
+        phoneNumberId,
+        accessToken,
+        para,
+        headerText,
+        bodyText,
+        buttonText,
+        prefixoId,
+        pagina,
+        rows,
+    } = params;
+
+    const totalPaginas = Math.max(1, Math.ceil(rows.length / ITENS_POR_PAGINA));
+    const paginaSegura = Math.min(Math.max(0, pagina), totalPaginas - 1);
+    const inicio = paginaSegura * ITENS_POR_PAGINA;
+
+    const fatia = rows.slice(inicio, inicio + ITENS_POR_PAGINA).map((r) => ({
+        id: r.id,
+        title: r.title.slice(0, 24),
+        description: r.description ? r.description.slice(0, 72) : undefined,
+    }));
+
+    if (paginaSegura > 0) {
+        fatia.push({
+            id: `${prefixoId}_PAG_${paginaSegura - 1}`,
+            title: "⬅️ Página anterior",
+            description: `Página ${paginaSegura} de ${totalPaginas}`,
+        });
+    }
+
+    if (paginaSegura < totalPaginas - 1) {
+        fatia.push({
+            id: `${prefixoId}_PAG_${paginaSegura + 1}`,
+            title: "Próxima página ➡️",
+            description: `Página ${paginaSegura + 2} de ${totalPaginas}`,
+        });
+    }
+
+    const textoComPagina =
+        totalPaginas > 1
+            ? `${bodyText}\n_(Página ${paginaSegura + 1} de ${totalPaginas})_`
+            : bodyText;
+
     await axios.post(
         `https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`,
         {
@@ -103,18 +143,14 @@ async function enviarLista(
             interactive: {
                 type: "list",
                 header: { type: "text", text: headerText.slice(0, 60) },
-                body: { text: bodyText },
+                body: { text: textoComPagina },
                 footer: { text: "Toque para selecionar" },
                 action: {
                     button: buttonText.slice(0, 20),
                     sections: [
                         {
                             title: "Opções disponíveis",
-                            rows: rows.slice(0, 10).map((r) => ({
-                                id: r.id,
-                                title: r.title.slice(0, 24),
-                                description: r.description ? r.description.slice(0, 72) : undefined,
-                            })),
+                            rows: fatia.slice(0, 10),
                         },
                     ],
                 },
@@ -127,6 +163,14 @@ async function enviarLista(
             },
         }
     );
+}
+
+function extrairPaginaSeNavegacao(selecaoId: string | undefined, prefixoId: string): number | null {
+    if (!selecaoId) return null;
+    const marcador = `${prefixoId}_PAG_`;
+    if (!selecaoId.startsWith(marcador)) return null;
+    const num = Number(selecaoId.replace(marcador, ""));
+    return Number.isNaN(num) ? null : num;
 }
 
 function extrairEntradaUsuario(mensagem: any): { id?: string; texto: string } {
@@ -152,7 +196,7 @@ function calcularPrecoUnitarioItem(item: ItemEmMontagem): number {
     return Number(item.precoBase || 0) + maiorSabor;
 }
 
-function montarSaboresComFracao(item: ItemEmMontagem): SaborSelecionado[] {
+function montarSaboresComFracao(item: ItemEmMontagem) {
     if (!item.sabores.length) return [];
     const fracao = Number((1 / item.sabores.length).toFixed(4));
     return item.sabores.map((s) => ({
@@ -185,7 +229,8 @@ async function mostrarMenuCategorias(
     empresaId: number,
     phoneNumberId: string,
     accessToken: string,
-    telefone: string
+    telefone: string,
+    pagina = 0
 ) {
     const produtos = await prisma.produto.findMany({
         where: { empresaId, disponivel: true },
@@ -206,19 +251,21 @@ async function mostrarMenuCategorias(
         return;
     }
 
-    await enviarLista(
+    await enviarListaPaginada({
         phoneNumberId,
         accessToken,
-        telefone,
-        "Cardápio Digital",
-        "Escolha uma categoria para começar a montar o seu pedido:",
-        "Ver categorias",
-        categorias.map((cat, index) => ({
+        para: telefone,
+        headerText: "Cardápio Digital",
+        bodyText: "Escolha uma categoria para começar a montar o seu pedido:",
+        buttonText: "Ver categorias",
+        prefixoId: "CAT",
+        pagina,
+        rows: categorias.map((cat, index) => ({
             id: `CAT_${index}_${encodeURIComponent(cat)}`,
             title: cat,
             description: `Ver opções de ${cat}`,
-        }))
-    );
+        })),
+    });
 }
 
 async function mostrarProdutosDaCategoria(
@@ -226,7 +273,8 @@ async function mostrarProdutosDaCategoria(
     categoria: string,
     phoneNumberId: string,
     accessToken: string,
-    telefone: string
+    telefone: string,
+    pagina = 0
 ) {
     const produtos = await prisma.produto.findMany({
         where: { empresaId, categoria, disponivel: true },
@@ -239,18 +287,20 @@ async function mostrarProdutosDaCategoria(
             telefone,
             `Não há itens disponíveis em *${categoria}* no momento.`
         );
-        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefone);
+        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefone, 0);
         return;
     }
 
-    await enviarLista(
+    await enviarListaPaginada({
         phoneNumberId,
         accessToken,
-        telefone,
-        categoria,
-        `Selecione o produto/tamanho em *${categoria}*:`,
-        "Escolher item",
-        produtos.map((prod) => ({
+        para: telefone,
+        headerText: categoria,
+        bodyText: `Selecione o produto/tamanho em *${categoria}*:`,
+        buttonText: "Escolher item",
+        prefixoId: "PROD",
+        pagina,
+        rows: produtos.map((prod) => ({
             id: `PROD_${prod.id}`,
             title: prod.nome,
             description: `Base R$ ${prod.precoBase.toFixed(2)}${
@@ -258,8 +308,8 @@ async function mostrarProdutosDaCategoria(
                     ? ` • até ${prod.maxFracoes} sabores`
                     : ""
             }`,
-        }))
-    );
+        })),
+    });
 }
 
 async function mostrarMenuSabores(
@@ -267,7 +317,8 @@ async function mostrarMenuSabores(
     item: ItemEmMontagem,
     phoneNumberId: string,
     accessToken: string,
-    telefone: string
+    telefone: string,
+    pagina = 0
 ) {
     const sabores = await prisma.sabor.findMany({
         where: { empresaId, disponivel: true },
@@ -294,19 +345,21 @@ async function mostrarMenuSabores(
         return;
     }
 
-    await enviarLista(
+    await enviarListaPaginada({
         phoneNumberId,
         accessToken,
-        telefone,
-        `Sabores — ${item.produtoNome}`,
-        `${resumoAtual}\nPreço unitário estimado: *R$ ${calcularPrecoUnitarioItem(item).toFixed(2)}*`,
-        "Escolher sabor",
-        disponiveis.map((sab) => ({
+        para: telefone,
+        headerText: `Sabores — ${item.produtoNome}`,
+        bodyText: `${resumoAtual}\nPreço unitário estimado: *R$ ${calcularPrecoUnitarioItem(item).toFixed(2)}*`,
+        buttonText: "Escolher sabor",
+        prefixoId: "SAB",
+        pagina,
+        rows: disponiveis.map((sab) => ({
             id: `SAB_${sab.id}`,
             title: sab.nome,
             description: `+ R$ ${sab.preco.toFixed(2)}`,
-        }))
-    );
+        })),
+    });
 }
 
 async function perguntarQuantidade(
@@ -366,7 +419,7 @@ export async function processarMensagemBotWhatsapp(params: {
     const { empresaId, phoneNumberId, accessToken, telefoneCliente, mensagem } = params;
     const { id: selecaoId, texto } = extrairEntradaUsuario(mensagem);
 
-    let sessao = await prisma.sessaoWhatsapp.findUnique({
+    const sessao = await prisma.sessaoWhatsapp.findUnique({
         where: {
             empresaId_telefone: {
                 empresaId,
@@ -375,7 +428,7 @@ export async function processarMensagemBotWhatsapp(params: {
         },
     });
 
-    const estadoInicial: EstadoSessao = { carrinho: [] };
+    const estadoInicial: EstadoSessao = { carrinho: [], paginaAtual: 0 };
     let estado: EstadoSessao = sessao?.estadoJson
         ? ({ ...estadoInicial, ...(sessao.estadoJson as any) } as EstadoSessao)
         : estadoInicial;
@@ -411,20 +464,26 @@ export async function processarMensagemBotWhatsapp(params: {
         });
     };
 
-    // Comando global para reiniciar
     if (["menu", "reiniciar", "cancelar", "oi", "olá", "ola"].includes(texto.toLowerCase()) && etapa === "INICIO") {
-        await salvarSessao("MENU_CATEGORIAS", estado);
-        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+        await salvarSessao("MENU_CATEGORIAS", { ...estado, paginaAtual: 0 });
+        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, 0);
         return;
     }
 
     if (etapa === "INICIO") {
-        await salvarSessao("MENU_CATEGORIAS", estado);
-        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+        await salvarSessao("MENU_CATEGORIAS", { ...estado, paginaAtual: 0 });
+        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, 0);
         return;
     }
 
     if (etapa === "MENU_CATEGORIAS") {
+        const novaPagina = extrairPaginaSeNavegacao(selecaoId, "CAT");
+        if (novaPagina !== null) {
+            await salvarSessao("MENU_CATEGORIAS", { ...estado, paginaAtual: novaPagina });
+            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, novaPagina);
+            return;
+        }
+
         let categoriaEscolhida = "";
         if (selecaoId?.startsWith("CAT_")) {
             const partes = selecaoId.split("_");
@@ -434,25 +493,47 @@ export async function processarMensagemBotWhatsapp(params: {
         }
 
         if (!categoriaEscolhida) {
-            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+            await mostrarMenuCategorias(
+                empresaId,
+                phoneNumberId,
+                accessToken,
+                telefoneCliente,
+                estado.paginaAtual || 0
+            );
             return;
         }
 
         await salvarSessao("ESCOLHENDO_PRODUTO", {
             ...estado,
             categoriaSelecionada: categoriaEscolhida,
+            paginaAtual: 0,
         });
         await mostrarProdutosDaCategoria(
             empresaId,
             categoriaEscolhida,
             phoneNumberId,
             accessToken,
-            telefoneCliente
+            telefoneCliente,
+            0
         );
         return;
     }
 
     if (etapa === "ESCOLHENDO_PRODUTO") {
+        const novaPagina = extrairPaginaSeNavegacao(selecaoId, "PROD");
+        if (novaPagina !== null) {
+            await salvarSessao("ESCOLHENDO_PRODUTO", { ...estado, paginaAtual: novaPagina });
+            await mostrarProdutosDaCategoria(
+                empresaId,
+                estado.categoriaSelecionada || "",
+                phoneNumberId,
+                accessToken,
+                telefoneCliente,
+                novaPagina
+            );
+            return;
+        }
+
         const produtoId = selecaoId?.startsWith("PROD_")
             ? selecaoId.replace("PROD_", "")
             : undefined;
@@ -481,7 +562,8 @@ export async function processarMensagemBotWhatsapp(params: {
                 estado.categoriaSelecionada || "",
                 phoneNumberId,
                 accessToken,
-                telefoneCliente
+                telefoneCliente,
+                estado.paginaAtual || 0
             );
             return;
         }
@@ -499,13 +581,15 @@ export async function processarMensagemBotWhatsapp(params: {
             await salvarSessao("ESCOLHENDO_SABORES", {
                 ...estado,
                 itemEmMontagem,
+                paginaAtual: 0,
             });
             await mostrarMenuSabores(
                 empresaId,
                 itemEmMontagem,
                 phoneNumberId,
                 accessToken,
-                telefoneCliente
+                telefoneCliente,
+                0
             );
         } else {
             await salvarSessao("ESCOLHENDO_QUANTIDADE", {
@@ -518,7 +602,23 @@ export async function processarMensagemBotWhatsapp(params: {
     }
 
     if (etapa === "ESCOLHENDO_SABORES" && estado.itemEmMontagem) {
-        const item = { ...estado.itemEmMontagem, sabores: [...estado.itemEmMontagem.sabores] };
+        const item = {
+            ...estado.itemEmMontagem,
+            sabores: [...estado.itemEmMontagem.sabores],
+        };
+
+        const novaPagina = extrairPaginaSeNavegacao(selecaoId, "SAB");
+        if (novaPagina !== null) {
+            await salvarSessao("ESCOLHENDO_SABORES", { ...estado, paginaAtual: novaPagina });
+            await mostrarMenuSabores(empresaId, item, phoneNumberId, accessToken, telefoneCliente, novaPagina);
+            return;
+        }
+
+        if (selecaoId === "SABOR_MAIS") {
+            await salvarSessao("ESCOLHENDO_SABORES", { ...estado, paginaAtual: 0 });
+            await mostrarMenuSabores(empresaId, item, phoneNumberId, accessToken, telefoneCliente, 0);
+            return;
+        }
 
         if (selecaoId === "SABOR_CONCLUIR") {
             await salvarSessao("ESCOLHENDO_QUANTIDADE", {
@@ -552,7 +652,14 @@ export async function processarMensagemBotWhatsapp(params: {
                 telefoneCliente,
                 "Sabor não encontrado. Selecione uma opção da lista:"
             );
-            await mostrarMenuSabores(empresaId, item, phoneNumberId, accessToken, telefoneCliente);
+            await mostrarMenuSabores(
+                empresaId,
+                item,
+                phoneNumberId,
+                accessToken,
+                telefoneCliente,
+                estado.paginaAtual || 0
+            );
             return;
         }
 
@@ -572,6 +679,7 @@ export async function processarMensagemBotWhatsapp(params: {
             await salvarSessao("ESCOLHENDO_SABORES", {
                 ...estado,
                 itemEmMontagem: item,
+                paginaAtual: 0,
             });
             await enviarBotoes(
                 phoneNumberId,
@@ -587,10 +695,9 @@ export async function processarMensagemBotWhatsapp(params: {
         return;
     }
 
-    // Caso o usuário tenha clicado em "+ Outro sabor" ou "Não, avançar" após escolher um sabor
     if (etapa === "ESCOLHENDO_SABORES" && !estado.itemEmMontagem) {
-        await salvarSessao("MENU_CATEGORIAS", estado);
-        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+        await salvarSessao("MENU_CATEGORIAS", { ...estado, paginaAtual: 0 });
+        await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, 0);
         return;
     }
 
@@ -637,22 +744,22 @@ export async function processarMensagemBotWhatsapp(params: {
 
     if (etapa === "CARRINHO") {
         if (selecaoId === "CART_ADD" || texto.toLowerCase().includes("add")) {
-            await salvarSessao("MENU_CATEGORIAS", estado);
-            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+            await salvarSessao("MENU_CATEGORIAS", { ...estado, paginaAtual: 0 });
+            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, 0);
             return;
         }
 
         if (selecaoId === "CART_CLEAR" || texto.toLowerCase().includes("limpar")) {
-            await salvarSessao("MENU_CATEGORIAS", { carrinho: [] });
+            await salvarSessao("MENU_CATEGORIAS", { carrinho: [], paginaAtual: 0 });
             await enviarTexto(phoneNumberId, accessToken, telefoneCliente, "Carrinho limpo.");
-            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, 0);
             return;
         }
 
         if (selecaoId === "CART_FINISH" || texto.toLowerCase().includes("finalizar")) {
             if (!estado.carrinho.length) {
-                await salvarSessao("MENU_CATEGORIAS", estado);
-                await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+                await salvarSessao("MENU_CATEGORIAS", { ...estado, paginaAtual: 0 });
+                await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, 0);
                 return;
             }
 
@@ -805,8 +912,8 @@ export async function processarMensagemBotWhatsapp(params: {
 
     if (etapa === "CONFIRMANDO_PEDIDO") {
         if (selecaoId === "PEDIDO_RECOMECAR" || texto.toLowerCase().includes("refazer")) {
-            await salvarSessao("MENU_CATEGORIAS", { carrinho: [] });
-            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente);
+            await salvarSessao("MENU_CATEGORIAS", { carrinho: [], paginaAtual: 0 });
+            await mostrarMenuCategorias(empresaId, phoneNumberId, accessToken, telefoneCliente, 0);
             return;
         }
 
