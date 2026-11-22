@@ -1,7 +1,7 @@
 import { Link,useNavigate,} from "react-router-dom";
 
 import "../../css/header.css"
-
+import Logo from "../../assets/Logo_NewerisFood.svg";
 
 export default function Header() {
     const navigate = useNavigate();
@@ -24,6 +24,7 @@ const token = localStorage.getItem("token_auth");
                     to="/"
                     className="header-principal__logo"
                 >
+                    <img src={Logo} alt="Logo do site" />
                  <span> NewerisFood</span>
                 </Link>
 

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <filter id="card-shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.08" />
+    </filter>
+  </defs>
+
+  
+  <rect x="36" y="36" width="440" height="440" rx="92" fill="#FFFFFF" filter="url(#card-shadow)" />
+
+  
+  <g fill="#0B1324">
+    
+    <path d="M 130 160 H 184 L 298 308 V 160 H 352 V 352 H 298 L 184 204 V 352 H 130 Z" />
+
+    
+    
+    <rect x="278" y="160" width="150" height="44" />
+    
+    <rect x="278" y="242" width="142" height="44" />
+  </g>
+
+  
+  
+  <path d="M 281 273 C 304 288 320 316 326 352 H 290 C 296 325 292 298 278 279 Z" fill="#FFFFFF" />
+  
+  
+  <path d="M 282 280 C 296 300 301 325 293 352 H 314 C 318 324 308 296 285 277 Z" fill="#1868FF" />
+  <path d="M 288 275 C 311 293 322 322 325 352 H 335 C 331 317 316 289 291 272 Z" fill="#1868FF" />
+</svg>
