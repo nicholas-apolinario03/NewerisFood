@@ -37,9 +37,11 @@ async function enviarMensagemWhatsApp(phoneNumberId: string, accessToken: string
 // 0. Endpoint para receber o código do Embedded Signup e conectar a empresa
 whatsappRoutes.post('/conectar', async (req, res) => {
     const { code, empresaId } = req.body;
+    let { wabaId, phoneNumberId } = req.body;
 
     console.log('[WhatsApp Conectar] Recebido request para empresaId:', empresaId);
     console.log('[WhatsApp Conectar] Código de autorização (code):', code ? 'Presente' : 'Ausente');
+    console.log('[WhatsApp Conectar] Dados recebidos do evento:', { wabaId, phoneNumberId });
 
     if (!code || !empresaId) {
         return res.status(400).json({ 
@@ -52,9 +54,14 @@ whatsappRoutes.post('/conectar', async (req, res) => {
         const appId = process.env.META_APP_ID || '1844166906998944';
         const appSecret = process.env.META_APP_SECRET;
 
-        console.log('[WhatsApp Conectar] A tentar trocar código por token com redirect_uri: https://neweris-food.vercel.app/perfil');
+        if (!appSecret) {
+            return res.status(500).json({ 
+                sucesso: false, 
+                erro: 'META_APP_SECRET não configurado no servidor.' 
+            });
+        }
 
-        // 1. Troca o código temporário por um User Access Token na Meta
+        // 1. Troca o código temporário por um Access Token na Meta
         const tokenResponse = await axios.post(`https://graph.facebook.com/v20.0/oauth/access_token`, null, {
             params: {
                 client_id: appId,
@@ -70,45 +77,71 @@ whatsappRoutes.post('/conectar', async (req, res) => {
             return res.status(400).json({ sucesso: false, erro: 'Não foi possível obter o token de acesso da Meta.' });
         }
 
-        // 2. Obtém as contas do WhatsApp Business associadas
-        const wabaResponse = await axios.get(`https://graph.facebook.com/v20.0/me/whatsapp_business_accounts`, {
-            headers: { Authorization: `Bearer ${accessToken}` }
-        });
+        // 2. Fallback: se wabaId não veio pelo postMessage do frontend, extrai via debug_token (granular_scopes)
+        if (!wabaId) {
+            const debugResponse = await axios.get(`https://graph.facebook.com/v20.0/debug_token`, {
+                params: {
+                    input_token: accessToken,
+                    access_token: `${appId}|${appSecret}`
+                }
+            });
 
-        const wabaId = wabaResponse.data?.data?.[0]?.id;
-        console.log('[WhatsApp Conectar] WABA ID encontrado:', wabaId);
+            const granularScopes = debugResponse.data?.data?.granular_scopes || [];
+            const wabaScope = granularScopes.find(
+                (s: any) => s.scope === 'whatsapp_business_management' || s.scope === 'whatsapp_business_messaging'
+            );
+            wabaId = wabaScope?.target_ids?.[0];
+        }
+
+        console.log('[WhatsApp Conectar] WABA ID final:', wabaId);
 
         if (!wabaId) {
-            return res.status(400).json({ sucesso: false, erro: 'Nenhuma conta WABA encontrada para este utilizador.' });
+            return res.status(400).json({ 
+                sucesso: false, 
+                erro: 'Nenhuma conta WABA encontrada na autorização.' 
+            });
         }
 
-        // 3. Busca o Phone Number ID
-        const phonesResponse = await axios.get(`https://graph.facebook.com/v20.0/${wabaId}/phone_numbers`, {
-            headers: { Authorization: `Bearer ${accessToken}` }
-        });
+        // 3. Se o phoneNumberId não veio no evento, busca na WABA
+        if (!phoneNumberId) {
+            const phonesResponse = await axios.get(`https://graph.facebook.com/v20.0/${wabaId}/phone_numbers`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+            phoneNumberId = phonesResponse.data?.data?.[0]?.id;
+        }
 
-        const phoneNumberId = phonesResponse.data?.data?.[0]?.id;
-        console.log('[WhatsApp Conectar] Phone Number ID encontrado:', phoneNumberId);
+        console.log('[WhatsApp Conectar] Phone Number ID final:', phoneNumberId);
 
         if (!phoneNumberId) {
-            return res.status(400).json({ sucesso: false, erro: 'Nenhum número de telefone do WhatsApp encontrado nesta WABA.' });
+            return res.status(400).json({ 
+                sucesso: false, 
+                erro: 'Nenhum número de telefone do WhatsApp encontrado nesta WABA.' 
+            });
         }
+
+        // 3.5 Inscreve o app na WABA para que a Meta envie eventos/mensagens para o /webhook
+        await axios.post(
+            `https://graph.facebook.com/v20.0/${wabaId}/subscribed_apps`,
+            {},
+            { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        console.log('[WhatsApp Conectar] Webhook subscrito na WABA com sucesso!');
 
         // 4. Salva ou atualiza na base de dados Neon via Prisma
         const registro = await prisma.businessWhatsapp.upsert({
             where: { empresaId: Number(empresaId) },
             update: {
                 accessToken: accessToken,
-                wabaId: wabaId,
-                phoneNumberId: phoneNumberId,
+                wabaId: String(wabaId),
+                phoneNumberId: String(phoneNumberId),
                 status: 'CONECTADO',
                 updatedAt: new Date(),
             },
             create: {
                 empresaId: Number(empresaId),
                 accessToken: accessToken,
-                wabaId: wabaId,
-                phoneNumberId: phoneNumberId,
+                wabaId: String(wabaId),
+                phoneNumberId: String(phoneNumberId),
                 status: 'CONECTADO',
             },
         });
@@ -137,7 +170,7 @@ whatsappRoutes.post('/conectar', async (req, res) => {
     }
 });
 
-// 1. Verificação do Webhook (GET) - Mantém-se genérica ou validada por token padrão
+// 1. Verificação do Webhook (GET)
 whatsappRoutes.get('/webhook', (req, res) => {
     const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || 'minha_senha_secreta_123';
 
@@ -165,12 +198,11 @@ whatsappRoutes.post('/webhook', async (req, res) => {
             for (const entry of body.entry) {
                 for (const change of entry.changes) {
                     const value = change.value;
-                    const metadata = value.metadata; // Contém o phone_number_id de destino
+                    const metadata = value.metadata;
 
                     if (metadata && metadata.phone_number_id) {
                         const targetPhoneNumberId = metadata.phone_number_id;
 
-                        // BUSCA DINÂMICA NO NEON VIA PRISMA: Descobre qual empresa é dona deste número
                         const configWhatsapp = await prisma.businessWhatsapp.findUnique({
                             where: { phoneNumberId: targetPhoneNumberId }
                         });
@@ -180,7 +212,6 @@ whatsappRoutes.post('/webhook', async (req, res) => {
                             continue;
                         }
 
-                        // Se a mensagem for de utilizador (não apenas status de entrega)
                         if (value && value.messages && value.messages.length > 0) {
                             const mensagemRecebida = value.messages[0];
                             const telefoneRemetente = mensagemRecebida.from;
@@ -188,7 +219,6 @@ whatsappRoutes.post('/webhook', async (req, res) => {
 
                             console.log(`[Empresa ID: ${configWhatsapp.empresaId}] Mensagem de ${telefoneRemetente}: "${textoMensagem}"`);
 
-                            // Responde utilizando o token e ID específicos desta empresa
                             await enviarMensagemWhatsApp(
                                 configWhatsapp.phoneNumberId,
                                 configWhatsapp.accessToken,
