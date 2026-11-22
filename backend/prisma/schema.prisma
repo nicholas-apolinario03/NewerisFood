@@ -25,6 +25,7 @@ model Empresa {
   clientes         Cliente[]
   whatsappBusiness BusinessWhatsapp?
   pedidos          Pedido[]
+  sessoesWhatsapp SessaoWhatsapp[]
 }
 
 model Insumo {
@@ -146,4 +147,18 @@ model BusinessWhatsapp {
   empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
 
   @@map("business_whatsapp") 
+}
+model SessaoWhatsapp {
+  id           Int      @id @default(autoincrement())
+  empresaId    Int
+  telefone     String
+  etapa        String   @default("MENU_CATEGORIAS")
+  estadoJson   Json?
+  atualizadoEm DateTime @updatedAt
+  criadoEm     DateTime @default(now())
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@unique([empresaId, telefone])
+  @@map("sessao_whatsapp")
 }

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import axios from 'axios';
 import { PrismaClient } from '@prisma/client';
+import { processarMensagemBotWhatsapp } from '../services/whatsappBotService';
 
 export const whatsappRoutes = Router();
 const prisma = new PrismaClient();
@@ -44,9 +45,9 @@ whatsappRoutes.post('/conectar', async (req, res) => {
     console.log('[WhatsApp Conectar] Dados recebidos do evento:', { wabaId, phoneNumberId });
 
     if (!code || !empresaId) {
-        return res.status(400).json({ 
-            sucesso: false, 
-            erro: 'Código de autorização (code) e ID da empresa são obrigatórios.' 
+        return res.status(400).json({
+            sucesso: false,
+            erro: 'Código de autorização (code) e ID da empresa são obrigatórios.'
         });
     }
 
@@ -55,9 +56,9 @@ whatsappRoutes.post('/conectar', async (req, res) => {
         const appSecret = process.env.META_APP_SECRET;
 
         if (!appSecret) {
-            return res.status(500).json({ 
-                sucesso: false, 
-                erro: 'META_APP_SECRET não configurado no servidor.' 
+            return res.status(500).json({
+                sucesso: false,
+                erro: 'META_APP_SECRET não configurado no servidor.'
             });
         }
 
@@ -96,9 +97,9 @@ whatsappRoutes.post('/conectar', async (req, res) => {
         console.log('[WhatsApp Conectar] WABA ID final:', wabaId);
 
         if (!wabaId) {
-            return res.status(400).json({ 
-                sucesso: false, 
-                erro: 'Nenhuma conta WABA encontrada na autorização.' 
+            return res.status(400).json({
+                sucesso: false,
+                erro: 'Nenhuma conta WABA encontrada na autorização.'
             });
         }
 
@@ -113,9 +114,9 @@ whatsappRoutes.post('/conectar', async (req, res) => {
         console.log('[WhatsApp Conectar] Phone Number ID final:', phoneNumberId);
 
         if (!phoneNumberId) {
-            return res.status(400).json({ 
-                sucesso: false, 
-                erro: 'Nenhum número de telefone do WhatsApp encontrado nesta WABA.' 
+            return res.status(400).json({
+                sucesso: false,
+                erro: 'Nenhum número de telefone do WhatsApp encontrado nesta WABA.'
             });
         }
 
@@ -159,10 +160,10 @@ whatsappRoutes.post('/conectar', async (req, res) => {
             console.error('--- ERRO DETALHADO DA META API ---');
             console.error(JSON.stringify(error.response.data, null, 2));
             console.error('-----------------------------------');
-            return res.status(400).json({ 
-                sucesso: false, 
+            return res.status(400).json({
+                sucesso: false,
                 erro: error.response.data.error?.message || 'Erro na API da Meta.',
-                detalhesMeta: error.response.data.error 
+                detalhesMeta: error.response.data.error
             });
         }
         console.error('Erro interno inesperado:', error);
@@ -215,16 +216,14 @@ whatsappRoutes.post('/webhook', async (req, res) => {
                         if (value && value.messages && value.messages.length > 0) {
                             const mensagemRecebida = value.messages[0];
                             const telefoneRemetente = mensagemRecebida.from;
-                            const textoMensagem = mensagemRecebida.text?.body || '';
 
-                            console.log(`[Empresa ID: ${configWhatsapp.empresaId}] Mensagem de ${telefoneRemetente}: "${textoMensagem}"`);
-
-                            await enviarMensagemWhatsApp(
-                                configWhatsapp.phoneNumberId,
-                                configWhatsapp.accessToken,
-                                telefoneRemetente,
-                                `Olá! Bem-vindo à NewerisFood 🍕. Recebemos a tua mensagem: "${textoMensagem}".`
-                            );
+                            await processarMensagemBotWhatsapp({
+                                empresaId: configWhatsapp.empresaId,
+                                phoneNumberId: configWhatsapp.phoneNumberId,
+                                accessToken: configWhatsapp.accessToken,
+                                telefoneCliente: telefoneRemetente,
+                                mensagem: mensagemRecebida,
+                            });
                         }
                     }
                 }
