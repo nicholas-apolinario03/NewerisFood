@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { api } from "../../services/api"; // Ajuste o caminho relativo se necessário
 
 interface ErroLinhaPlanilha {
     aba: "Produtos" | "Sabores";
@@ -21,14 +22,10 @@ interface RelatorioImportacao {
 }
 
 interface ImportarExportarCardapioProps {
-    apiUrl: string; // Ex: import.meta.env.VITE_API_URL
-    token: string;  // Token JWT da empresa autenticada
-    onConcluirImportacao?: () => void; // Opcional: recarrega produtos/sabores na tela
+    onConcluirImportacao?: () => void;
 }
 
 export const ImportarExportarCardapio: React.FC<ImportarExportarCardapioProps> = ({
-    apiUrl,
-    token,
     onConcluirImportacao,
 }) => {
     const inputFileRef = useRef<HTMLInputElement | null>(null);
@@ -41,18 +38,13 @@ export const ImportarExportarCardapio: React.FC<ImportarExportarCardapioProps> =
         setMensagemErro(null);
         setBaixando(true);
         try {
-            const response = await fetch(`${apiUrl}/cardapio/planilha/exportar`, {
-                method: "GET",
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
+            const response = await api.get("/cardapio/planilha/exportar", {
+                responseType: "blob",
             });
 
-            if (!response.ok) {
-                throw new Error("Não foi possível baixar a planilha.");
-            }
-
-            const blob = await response.blob();
+            const blob = new Blob([response.data], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            });
             const url = window.URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
@@ -62,7 +54,11 @@ export const ImportarExportarCardapio: React.FC<ImportarExportarCardapioProps> =
             link.remove();
             window.URL.revokeObjectURL(url);
         } catch (err: any) {
-            setMensagemErro(err?.message || "Erro ao baixar planilha.");
+            setMensagemErro(
+                err?.response?.data?.erro ||
+                    err?.message ||
+                    "Não foi possível baixar a planilha."
+            );
         } finally {
             setBaixando(false);
         }
@@ -80,29 +76,26 @@ export const ImportarExportarCardapio: React.FC<ImportarExportarCardapioProps> =
             const formData = new FormData();
             formData.append("arquivo", arquivo);
 
-            const response = await fetch(`${apiUrl}/cardapio/planilha/importar`, {
-                method: "POST",
+            // O interceptor define Content-Type padrão como application/json;
+            // ao enviar FormData, deixamos o browser/axios ajustar o multipart boundary corretamente
+            const { data } = await api.post("/cardapio/planilha/importar", formData, {
                 headers: {
-                    Authorization: `Bearer ${token}`,
+                    "Content-Type": undefined,
                 },
-                body: formData,
             });
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data?.erro || "Falha ao importar planilha.");
-            }
 
             setRelatorio(data.relatorio);
             if (onConcluirImportacao) {
                 onConcluirImportacao();
             }
         } catch (err: any) {
-            setMensagemErro(err?.message || "Erro ao enviar planilha.");
+            setMensagemErro(
+                err?.response?.data?.erro ||
+                    err?.message ||
+                    "Erro ao enviar planilha."
+            );
         } finally {
             setImportando(false);
-            // Limpa o input para permitir reenviar o mesmo arquivo se o usuário corrigir e salvar de novo
             if (inputFileRef.current) {
                 inputFileRef.current.value = "";
             }

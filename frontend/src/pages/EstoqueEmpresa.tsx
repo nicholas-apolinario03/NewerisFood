@@ -63,8 +63,6 @@ export function EstoqueEmpresa() {
                         {exibirPlanilha && (
                             <div className="estoque-empresa__conteudo-formulario">
                                 <ImportarExportarCardapio
-                                    apiUrl={apiUrl}
-                                    token={token}
                                     onConcluirImportacao={handleConcluirImportacao}
                                 />
                             </div>
