@@ -7,37 +7,69 @@ import { FormularioInsumo } from "../components/estoque/FormularioEstoque";
 import { FormularioProduto } from "../components/cardapio/FormularioProdutos";
 import { ListarEstoque } from "../components/estoque/ListaEstoque";
 import { FormularioSabor } from "../components/sabores/FormularioSabor";
+import { ImportarExportarCardapio } from "../components/cardapio/ImportarExportarCardapio";
 
-import "../css/EstoqueEmpresa.css"; // Importação do CSS dedicado
+import "../css/EstoqueEmpresa.css";
 
 export function EstoqueEmpresa() {
-    const { insumos, carregando, erro, cadastrarInsumo, excluirInsumo } = useEstoque();
-    const { produto, cadastrarProduto } = useCardapio();
-    const { carregando: carregandoSabores, salvarSabor } = useSabores();
+    const { insumos, carregando, erro, cadastrarInsumo, excluirInsumo, recarregarEstoque } = useEstoque();
+    const { produto, cadastrarProduto, recarregarProduto } = useCardapio();
+    const { carregando: carregandoSabores, salvarSabor, recarregarSabores } = useSabores();
 
-    // Estados independentes para recolher/expandir cada formulário
+    const [exibirPlanilha, setExibirPlanilha] = useState(false);
     const [exibirFormularioTipos, setExibirFormularioTipos] = useState(false);
     const [exibirFormularioSabores, setExibirFormularioSabores] = useState(false);
     const [exibirFormularioEstoque, setExibirFormularioEstoque] = useState(false);
 
+    const apiUrl = import.meta.env.VITE_API_URL || "";
+    const token = localStorage.getItem("token") || "";
+
     const categoriasExistentes = Array.from(
-        new Set(produto.map(p => p.categoria).filter(Boolean))
+        new Set(produto.map((p) => p.categoria).filter(Boolean))
     );
+
+    const handleConcluirImportacao = async () => {
+        await Promise.all([
+            recarregarProduto(),
+            recarregarSabores(),
+            recarregarEstoque(),
+        ]);
+    };
 
     return (
         <DashboardLayout>
-            {/* Mensagem de Erro Geral */}
             {erro && (
                 <div className="estoque-empresa__alerta-erro">
                     {erro}
                 </div>
             )}
 
-            {/* Layout Principal de 2 Colunas */}
             <div className="estoque-empresa">
-
-                {/* COLUNA ESQUERDA: Formulários Minimizados / Acordeões */}
                 <div className="estoque-empresa__coluna-esquerda">
+                    {/* 0. Importar / Exportar Cardápio em Massa (.xlsx) */}
+                    <div className="estoque-empresa__bloco-formulario">
+                        <div
+                            className="estoque-empresa__cabecalho-formulario"
+                            onClick={() => setExibirPlanilha(!exibirPlanilha)}
+                        >
+                            <h3 className="estoque-empresa__subtitulo">
+                                📊 Importar / Exportar Cardápio (.xlsx)
+                            </h3>
+                            <span className="estoque-empresa__indicador">
+                                {exibirPlanilha ? "▲ Recolher" : "▼ Expandir"}
+                            </span>
+                        </div>
+
+                        {exibirPlanilha && (
+                            <div className="estoque-empresa__conteudo-formulario">
+                                <ImportarExportarCardapio
+                                    apiUrl={apiUrl}
+                                    token={token}
+                                    onConcluirImportacao={handleConcluirImportacao}
+                                />
+                            </div>
+                        )}
+                    </div>
 
                     {/* 1. Formulário de Produto Base */}
                     <div className="estoque-empresa__bloco-formulario">
@@ -49,7 +81,7 @@ export function EstoqueEmpresa() {
                                 ➕ Adicionar ao Cardápio (Produto Base)
                             </h3>
                             <span className="estoque-empresa__indicador">
-                                {exibirFormularioTipos ? '▲ Recolher' : '▼ Expandir'}
+                                {exibirFormularioTipos ? "▲ Recolher" : "▼ Expandir"}
                             </span>
                         </div>
 
@@ -75,7 +107,7 @@ export function EstoqueEmpresa() {
                                 ➕ Adicionar Sabores
                             </h3>
                             <span className="estoque-empresa__indicador">
-                                {exibirFormularioSabores ? '▲ Recolher' : '▼ Expandir'}
+                                {exibirFormularioSabores ? "▲ Recolher" : "▼ Expandir"}
                             </span>
                         </div>
 
@@ -100,7 +132,7 @@ export function EstoqueEmpresa() {
                                 ➕ Adicionar Insumo ao Estoque
                             </h3>
                             <span className="estoque-empresa__indicador">
-                                {exibirFormularioEstoque ? '▲ Recolher' : '▼ Expandir'}
+                                {exibirFormularioEstoque ? "▲ Recolher" : "▼ Expandir"}
                             </span>
                         </div>
 
@@ -113,15 +145,12 @@ export function EstoqueEmpresa() {
                             </div>
                         )}
                     </div>
-
                 </div>
 
-                {/* COLUNA DIREITA: Lista de Insumos em Estoque */}
                 <div className="estoque-empresa__coluna-direita">
                     <h2 className="estoque-empresa__titulo">📦 Lista de Insumos em Estoque</h2>
                     <ListarEstoque insumos={insumos} onExcluir={excluirInsumo} />
                 </div>
-
             </div>
         </DashboardLayout>
     );

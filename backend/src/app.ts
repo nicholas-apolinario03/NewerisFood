@@ -7,6 +7,7 @@ import {pedidoRoutes} from './routes/pedidoRoute';
 import { whatsappRoutes } from './routes/whatsappRoutes';
 import { whatsappConfigRoutes } from './routes/whatsappConfigRoute';
 import { saborRoutes } from './routes/saborRoute';
+import { cardapioPlanilhaRoutes } from './routes/cardapioPlanilhaRoute';
 const app = express();
 
 app.use(cors());
@@ -19,5 +20,5 @@ app.use('/empresa/pedido', pedidoRoutes);
 app.use('/whatsapp', whatsappRoutes);
 app.use('/api/whatsapp', whatsappConfigRoutes);
 app.use('/sabores', saborRoutes);
-
+app.use("/cardapio/planilha", cardapioPlanilhaRoutes);
 export default app;

@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import bcrypt from 'bcrypt';
 import { prisma } from '../lib/prisma'; // Ajuste o caminho se necessário para o seu arquivo prisma.ts
 import { authMiddleware } from '../services/middleware';
+import { criarCardapioInicialEmpresa } from '../services/cardapioSeedService';
 
 dotenv.config();
 
@@ -18,7 +19,7 @@ empresaRoutes.post('/cadastro', async (req, res) => {
     try {
         // 1. Verifica se já existe uma empresa com esse e-mail
         const empresaExistente = await prisma.empresa.findUnique({
-            where: { email, telefone }
+            where: { email }
         });
 
         if (empresaExistente) {
@@ -28,20 +29,21 @@ empresaRoutes.post('/cadastro', async (req, res) => {
         // 2. Criptografa a senha antes de salvar
         const senhaHash = await bcrypt.hash(senha, 10);
 
-        // 3. Salva a nova empresa no PostgreSQL
-        // Nota: Se no seu schema atual você não tiver "telefone" ou "endereco", 
-        // certifique-se de adicioná-los no model Empresa do Prisma.
-        const novaEmpresa = await prisma.empresa.create({
-            data: {
-                nome,
-                email,
-                senha: senhaHash,
-                telefone,
-                endereco
-                // Se adicionou telefone/endereco no schema, inclua aqui:
-                // telefone,
-                // endereco
-            }
+        // 3. Cria a empresa e já popula o cardápio inicial na mesma transação
+        const novaEmpresa = await prisma.$transaction(async (tx) => {
+            const empresa = await tx.empresa.create({
+                data: {
+                    nome,
+                    email,
+                    senha: senhaHash,
+                    telefone,
+                    endereco
+                }
+            });
+
+            await criarCardapioInicialEmpresa(empresa.id, tx);
+
+            return empresa;
         });
 
         // 4. Gera o Token JWT usando o ID real gerado pelo banco
