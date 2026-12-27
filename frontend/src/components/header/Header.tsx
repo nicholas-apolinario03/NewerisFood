@@ -21,7 +21,7 @@ const token = localStorage.getItem("token_auth");
         <header className="header-principal">
             <div className="header-principal__conteudo">
                 <Link
-                    to="/"
+                    to="#"
                     className="header-principal__logo"
                 >
                     <img src={Logo} alt="Logo do site" />
@@ -80,7 +80,7 @@ const token = localStorage.getItem("token_auth");
                         </a>
 
                         <a
-                            href="/planos"
+                            href="#planos"
                             className="header-principal__link"
                         >
                             Planos

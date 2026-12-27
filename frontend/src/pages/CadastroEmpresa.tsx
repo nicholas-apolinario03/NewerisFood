@@ -32,7 +32,6 @@ export function CadastroEmpresa() {
     }
     return (
         <DashboardLayout>
-            <h2>Cadastro de Nova Empresa</h2>
             {erro && <p style={{ color: "red" }}>{erro}</p>}
             <FormularioEmpresa aoSalvar={enviarCadastro} carregando={carregando} />
         </DashboardLayout>
